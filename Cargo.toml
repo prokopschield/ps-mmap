@@ -1,7 +1,8 @@
 [package]
 name = "ps-mmap"
-version = "0.1.0-15"
+version = "0.1.0-16"
 edition = "2021"
+rust-version = "1.89"
 description = "Easy memory mapping"
 documentation = "https://docs.rs/ps-mmap"
 homepage = "https://github.com/prokopschield/ps-mmap"
@@ -10,8 +11,29 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 memmap2 = "0.9.11"
-parking_lot = { version = "0.12.5", features = ["arc_lock"] }
+parking_lot = { version = "0.12.5", features = ["arc_lock", "send_guard"] }
 thiserror = "2.0.20"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.189"
+
+[lints.clippy]
+arithmetic_side_effects = "deny"
+as_conversions = "deny"
+exit = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+nursery = { level = "deny", priority = -1 }
+panic = "deny"
+panic_in_result_fn = "deny"
+pedantic = { level = "deny", priority = -1 }
+redundant_pub_crate = "allow"
+string_slice = "deny"
+todo = "deny"
+unchecked_time_subtraction = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"
 
 [profile.dev]
 opt-level = 3
