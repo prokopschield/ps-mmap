@@ -1,4 +1,4 @@
-use crate::{MemoryMapping, MemoryMappingInner, MemoryMappingPart, MemoryMappingRepresentation};
+use crate::{MemoryMapping, MemoryMappingInner};
 
 impl From<MemoryMappingInner> for MemoryMapping {
     fn from(inner: MemoryMappingInner) -> Self {
@@ -6,26 +6,14 @@ impl From<MemoryMappingInner> for MemoryMapping {
     }
 }
 
-impl From<MemoryMappingRepresentation> for MemoryMapping {
-    fn from(repr: MemoryMappingRepresentation) -> Self {
-        MemoryMappingInner::from(repr).into()
-    }
-}
-
-impl From<MemoryMappingPart> for MemoryMapping {
-    fn from(part: MemoryMappingPart) -> Self {
-        MemoryMappingRepresentation::from(part).into()
-    }
-}
-
 impl From<memmap2::Mmap> for MemoryMapping {
     fn from(mmap: memmap2::Mmap) -> Self {
-        MemoryMappingRepresentation::from(mmap).into()
+        MemoryMappingInner::from_mmap(mmap.into(), true, None, None).into()
     }
 }
 
 impl From<memmap2::MmapMut> for MemoryMapping {
     fn from(mmap: memmap2::MmapMut) -> Self {
-        MemoryMappingRepresentation::from(mmap).into()
+        MemoryMappingInner::from_mmap(mmap.into(), false, None, None).into()
     }
 }

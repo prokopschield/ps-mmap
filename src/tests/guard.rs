@@ -191,3 +191,13 @@ fn formatting_does_not_block_while_a_write_guard_is_held() {
         .recv_timeout(Duration::from_secs(10))
         .expect("Formatting blocked");
 }
+
+#[test]
+fn formatting_a_mapping_does_not_lock_it() {
+    let file = TempFile::new(b"hello");
+    let mapping = file.map_writable();
+
+    // Only the payload of the lock prints `mmap`, and formatting it requires a shared lock, which
+    // would make a concurrent `write` fail.
+    assert!(!format!("{mapping:?}").contains("mmap"));
+}

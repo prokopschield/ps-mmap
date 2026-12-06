@@ -234,7 +234,23 @@ fn empty_mapping_splits_into_empty_halves() {
         let mapping = file.map(readonly);
         let (first, second) = mapping.split_at(0).expect("Failed to split");
 
-        assert!(contents(&first).is_empty());
-        assert!(contents(&second).is_empty());
+        assert_eq!(contents(&first), b"");
+        assert_eq!(contents(&second), b"");
     }
+}
+
+#[test]
+fn formatting_a_guard_of_a_writable_half_does_not_format_the_original() {
+    let file = TempFile::new(b"hello world");
+    let mapping = file.map_writable();
+    let (first, second) = mapping.split_at(5).expect("Failed to split");
+
+    let read_guard = first.read().expect("Failed to lock");
+    let write_guard = second.write().expect("Failed to lock");
+
+    // A guard formats the owner that it locks. Only the owner of the original prints `mmap`, so
+    // formatting a guard of a half must not reach it, or formatting would recurse once per level
+    // of a nested split.
+    assert!(!format!("{read_guard:?}").contains("mmap"));
+    assert!(!format!("{write_guard:?}").contains("mmap"));
 }

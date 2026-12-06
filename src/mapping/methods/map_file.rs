@@ -1,10 +1,8 @@
 use std::fs::File;
 
-use memmap2::{Mmap, MmapMut};
+use memmap2::{MmapOptions, MmapRaw};
 
-use crate::{
-    MemoryMapping, MemoryMappingError, MemoryMappingRegistration, MemoryMappingRepresentation,
-};
+use crate::{MemoryMapping, MemoryMappingError, MemoryMappingInner, MemoryMappingRegistration};
 
 impl MemoryMapping {
     /// Maps a [`File`] into memory.
@@ -14,7 +12,8 @@ impl MemoryMapping {
     /// Mapping also fails if this process already maps the file in a conflicting way, even
     /// through a handle duplicated from `file`.
     ///
-    /// The lock is released once the mapping and all handles duplicated from `file` are dropped.
+    /// The lock is released once the mapping, everything derived from it, and all handles
+    /// duplicated from `file` are dropped.
     ///
     /// # Errors
     ///
@@ -24,40 +23,24 @@ impl MemoryMapping {
     pub fn map_file(file: File, readonly: bool) -> Result<Self, MemoryMappingError> {
         // The registration precedes the file lock, since locking a duplicated handle would
         // convert the lock held by an existing mapping.
-        let registration = Some(MemoryMappingRegistration::new(&file, readonly)?);
+        let registration = MemoryMappingRegistration::new(&file, readonly)?;
 
-        if readonly {
+        // File locks are advisory, so both branches rely on other processes honoring them.
+        let mmap = if readonly {
+            // The registration prevents this process, and the shared lock prevents cooperating
+            // processes, from mapping the file mutably, so the mapped bytes are never written.
             file.try_lock_shared()?;
 
-            // SAFETY: The registration prevents this process, and the shared lock prevents
-            // cooperating processes, from mapping the file mutably.
-            // File locks are advisory, so this relies on other processes honoring them.
-            let mmap = unsafe { Mmap::map(&file)? };
-
-            let file = Some(file);
-
-            Ok(MemoryMappingRepresentation::MM2Mmap {
-                file,
-                mmap,
-                registration,
-            }
-            .into())
+            MmapOptions::new().map_raw_read_only(&file)?
         } else {
+            // The registration prevents this process from mapping the file again, and the
+            // exclusive lock prevents cooperating processes from accessing it, so the mapped
+            // bytes are only accessed through this mapping.
             file.try_lock()?;
 
-            // SAFETY: The registration prevents this process from mapping the file again, and
-            // the exclusive lock prevents cooperating processes from accessing it.
-            // File locks are advisory, so this relies on other processes honoring them.
-            let mmap = unsafe { MmapMut::map_mut(&file)? };
+            MmapRaw::map_raw(&file)?
+        };
 
-            let file = Some(file);
-
-            Ok(MemoryMappingRepresentation::MM2MmapMut {
-                file,
-                mmap,
-                registration,
-            }
-            .into())
-        }
+        Ok(MemoryMappingInner::from_mmap(mmap, readonly, Some(file), Some(registration)).into())
     }
 }

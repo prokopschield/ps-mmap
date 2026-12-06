@@ -1,4 +1,4 @@
-use crate::MemoryMappingRepresentation;
+use crate::MemoryMappingOwner;
 
 /// Schedules writeback of a writable mapping.
 ///
@@ -7,9 +7,14 @@ use crate::MemoryMappingRepresentation;
 ///
 /// The file lock is not released explicitly, so it is held until the file and all handles
 /// duplicated from it are closed.
-impl Drop for MemoryMappingRepresentation {
+impl Drop for MemoryMappingOwner {
     fn drop(&mut self) {
-        if let Self::MM2MmapMut { mmap, .. } = self {
+        if let Self::Map {
+            mmap,
+            readonly: false,
+            ..
+        } = self
+        {
             // Miri does not support `msync`.
             if !cfg!(miri) {
                 let _ = mmap.flush_async();

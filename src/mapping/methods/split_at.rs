@@ -1,10 +1,12 @@
 #![allow(clippy::significant_drop_tightening)]
 
-use std::{ptr::NonNull, sync::Arc};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 use crate::{
-    MemoryMapping, MemoryMappingAccess, MemoryMappingError, MemoryMappingPart,
-    MemoryMappingWriteGuard,
+    MemoryMapping, MemoryMappingError, MemoryMappingInner, MemoryMappingOwner, MemoryMappingRegion,
 };
 
 impl MemoryMapping {
@@ -13,67 +15,54 @@ impl MemoryMapping {
     /// An `offset` past the end is clamped to the length, in which case the second part is empty.
     ///
     /// Splitting a writable mapping acquires its exclusive lock, which is held until both
-    /// halves are dropped. Each half gets its own lock, so the halves can be written
-    /// concurrently.
+    /// halves, and all clones, guards, halves, and views derived from them, are dropped. Each
+    /// half gets its own lock, so the halves can be written concurrently. Each half inherits the
+    /// part of the frozen prefix that it covers.
     ///
     /// # Errors
     ///
-    /// Returns [`MemoryMappingError::Locked`] if a writable mapping is locked by another guard.
+    /// Returns [`MemoryMappingError::Locked`] if a writable mapping is locked, which it is while
+    /// a guard is held, while halves split from it, or anything derived from them, are alive, and
+    /// briefly while [`MemoryMapping::freeze_to`] extends the frozen prefix.
     pub fn split_at(&self, offset: usize) -> Result<(Self, Self), MemoryMappingError> {
-        match self.inner.access {
-            MemoryMappingAccess::ReadOnly { len, .. } => {
-                let offset = offset.min(len);
+        let (first, second) = self.inner.region.split_at(offset);
 
-                let first = MemoryMappingPart::ReadOnly {
-                    inner: self.clone(),
-                    offset: 0,
-                    len: offset,
-                };
+        if self.inner.readonly {
+            // A read-only mapping is never locked exclusively, so its halves share its lock,
+            // whose payload keeps their bytes mapped. Each half is entirely frozen.
+            let half = |region: MemoryMappingRegion| MemoryMappingInner {
+                frozen: Arc::new(AtomicUsize::new(region.len())),
+                owner: self.inner.owner.clone(),
+                readonly: true,
+                region,
+            };
 
-                let second = MemoryMappingPart::ReadOnly {
-                    inner: self.clone(),
-                    offset,
-                    len: len.saturating_sub(offset),
-                };
-
-                Ok((first.into(), second.into()))
-            }
-            MemoryMappingAccess::Writable { .. } => {
-                let guard = self
-                    .inner
-                    .repr
-                    .try_write_arc()
-                    .ok_or(MemoryMappingError::Locked)?;
-
-                let mut guard = MemoryMappingWriteGuard::new(guard);
-
-                // The pointer is taken while the guard is still exclusively borrowed, since
-                // a pointer taken through a shared reference would not permit writes. The
-                // length is taken from the same slice, so the two agree even for a read-only
-                // representation, whose slice is empty.
-                let bytes: &mut [u8] = &mut guard;
-                let len = bytes.len();
-                let ptr = NonNull::from(bytes).cast();
-
-                let inner = Arc::new(guard);
-                let offset = offset.min(len);
-
-                let first = MemoryMappingPart::Writable {
-                    inner: inner.clone(),
-                    ptr,
-                    len: offset,
-                };
-
-                let second = MemoryMappingPart::Writable {
-                    inner,
-                    // SAFETY: `offset` is at most `len`, so the result lies within the mapping
-                    // or one byte past its end.
-                    ptr: unsafe { ptr.add(offset) },
-                    len: len.saturating_sub(offset),
-                };
-
-                Ok((first.into(), second.into()))
-            }
+            return Ok((half(first).into(), half(second).into()));
         }
+
+        let guard = self
+            .inner
+            .owner
+            .try_write_arc()
+            .ok_or(MemoryMappingError::Locked)?;
+
+        // Both halves hold the lock, which is released once the last of them is dropped.
+        let guard = Arc::new(guard);
+
+        // The frozen length only changes under the lock, which orders this load after every
+        // freeze.
+        let frozen = self.inner.frozen.load(Ordering::Relaxed);
+
+        // Views of the frozen prefix may be read at any time, so neither half may write it.
+        let first_frozen = frozen.min(first.len());
+        let second_frozen = frozen.saturating_sub(first.len());
+
+        let first_owner = MemoryMappingOwner::Part(guard.clone());
+        let second_owner = MemoryMappingOwner::Part(guard);
+
+        Ok((
+            MemoryMappingInner::new(first, false, first_owner, first_frozen).into(),
+            MemoryMappingInner::new(second, false, second_owner, second_frozen).into(),
+        ))
     }
 }
